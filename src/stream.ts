@@ -16,11 +16,12 @@
 
 import type { TextStream } from "./cache.js";
 
-const STREAM_HEADERS: Record<string, string> = {
+/** Headers on a streaming Response; `headers` merges over these. */
+export const STREAM_HEADERS: Readonly<Record<string, string>> = Object.freeze({
 	"Content-Type": "text/plain; charset=utf-8",
 	"Cache-Control": "no-store",
 	"X-Accel-Buffering": "no",
-};
+});
 
 export interface StreamResponseOptions {
 	/**
@@ -30,12 +31,25 @@ export interface StreamResponseOptions {
 	headers?: Record<string, string>;
 	/** HTTP status for the streaming response. @default 200 */
 	status?: number;
+	/**
+	 * `streamToPrimedResponse` only: max wait for the first text chunk, ms.
+	 * A positional `timeoutMs` argument wins over this.
+	 * @default 20000
+	 */
+	firstChunkTimeoutMs?: number;
 }
+
+/** Every StreamResponseOptions default, frozen. The code reads these: spread them, don't copy. */
+export const DEFAULT_STREAM_RESPONSE_OPTIONS: Readonly<Required<StreamResponseOptions>> = Object.freeze({
+	headers: STREAM_HEADERS as Record<string, string>,
+	status: 200,
+	firstChunkTimeoutMs: 20_000,
+});
 
 function streamInit(opts: StreamResponseOptions = {}): ResponseInit {
 	return {
-		status: opts.status ?? 200,
-		headers: { ...STREAM_HEADERS, ...opts.headers },
+		status: opts.status ?? DEFAULT_STREAM_RESPONSE_OPTIONS.status,
+		headers: { ...DEFAULT_STREAM_RESPONSE_OPTIONS.headers, ...opts.headers },
 	};
 }
 
@@ -62,15 +76,23 @@ export function streamToResponse(stream: TextStream, opts: StreamResponseOptions
  * Primed streaming Response: waits for the first text chunk (or failure) before
  * returning. The primed chunk is replayed first, so the body is complete.
  *
- * @param timeoutMs max wait for the first chunk. @default 20000
+ * Call as `(stream, opts)` or, back-compat, `(stream, timeoutMs, opts)`.
+ *
+ * @param timeoutOrOpts max wait for the first chunk (ms), or the options object.
+ *        @default opts.firstChunkTimeoutMs ?? 20000
  * @throws the provider's original error when it fails before the first token
  *         (the caller maps it to a status code), or a timeout error.
  */
 export async function streamToPrimedResponse(
 	stream: TextStream,
-	timeoutMs = 20_000,
+	timeoutOrOpts?: number | StreamResponseOptions,
 	opts: StreamResponseOptions = {},
 ): Promise<Response> {
+	if (typeof timeoutOrOpts === "object" && timeoutOrOpts !== null) opts = timeoutOrOpts;
+	const timeoutMs =
+		typeof timeoutOrOpts === "number"
+			? timeoutOrOpts
+			: (opts.firstChunkTimeoutMs ?? DEFAULT_STREAM_RESPONSE_OPTIONS.firstChunkTimeoutMs);
 	const first = await waitForFirstChunk(stream, timeoutMs);
 	const encoder = new TextEncoder();
 	const body = new ReadableStream<Uint8Array>({

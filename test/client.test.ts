@@ -100,3 +100,22 @@ describe("streamPost — method/headers options", () => {
 		expect((gotInit.headers as Record<string, string>)["X-A"]).toBe("init");
 	});
 });
+
+describe("streamPost — config surface (conv-458)", () => {
+	it("DEFAULT_STREAM_POST_OPTIONS is frozen and drives the request defaults", async () => {
+		const { DEFAULT_STREAM_POST_OPTIONS } = await import("../src/client.js");
+		expect(Object.isFrozen(DEFAULT_STREAM_POST_OPTIONS)).toBe(true);
+		expect(Object.isFrozen(DEFAULT_STREAM_POST_OPTIONS.headers)).toBe(true);
+		expect(DEFAULT_STREAM_POST_OPTIONS).toEqual({
+			throttleMs: 80,
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+		});
+		const fetchMock = vi.fn(async () => okResponse("ok"));
+		vi.stubGlobal("fetch", fetchMock);
+		await streamPost("/x", {}, () => {});
+		const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+		expect(init.method).toBe("POST");
+		expect(init.headers).toEqual({ "Content-Type": "application/json" });
+	});
+});

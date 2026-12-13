@@ -36,10 +36,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepublishOnly": "npm run build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:config-surface": "npx -y -p github:hectorchanht/dawn-test-kit#543b7b8 dawn-config-surface .",
+    "prepublishOnly": "npm run build && npm test && npm run check:config-surface"
   },
   "type": "module",
   "types": "./dist/index.d.ts",
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

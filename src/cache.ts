@@ -88,11 +88,17 @@ export interface CacheEvent {
 	bytes?: number;
 }
 
-const DEFAULT_HIT_HEADERS: Record<string, string> = {
+/** Headers on a cache-HIT Response; `hitHeaders` merges over these. */
+export const DEFAULT_HIT_HEADERS: Readonly<Record<string, string>> = Object.freeze({
 	"Content-Type": "text/plain; charset=utf-8",
 	"Cache-Control": "public, max-age=86400",
 	"X-Cache": "HIT",
-};
+});
+
+/** Default write filter: cache any non-blank text. */
+export function defaultShouldCache(text: string): boolean {
+	return text.trim() !== "";
+}
 
 export interface CacheOptions {
 	/** Cache key namespace; bump to invalidate. @default DEFAULT_CACHE_PREFIX */
@@ -112,6 +118,14 @@ export interface CacheOptions {
 	 * Use to add e.g. CORS headers or change the max-age per route.
 	 */
 	hitHeaders?: Record<string, string>;
+	/**
+	 * Write filter, run on the complete text of a successful generation: return
+	 * false to skip the KV write (e.g. refusals, too-short or invalid-JSON output).
+	 * A throwing filter skips the write. Failed/truncated streams are never cached
+	 * whatever this returns.
+	 * @default defaultShouldCache (non-blank text)
+	 */
+	shouldCache?: (text: string) => boolean;
 	/** Called on a cache hit (never throws into the caller). */
 	onCacheHit?: (e: CacheEvent) => void;
 	/** Called on a cache miss, before makeStream runs (never throws into the caller). */
@@ -119,6 +133,20 @@ export interface CacheOptions {
 	/** Called after a successful KV write (never throws into the caller). */
 	onCacheWrite?: (e: CacheEvent) => void;
 }
+
+/** Defaulted CacheOptions keys (the lifecycle callbacks default to none). */
+export type CacheDefaults = Required<
+	Pick<CacheOptions, "prefix" | "ttlSeconds" | "forceRefresh" | "hitHeaders" | "shouldCache">
+>;
+
+/** Every CacheOptions default, frozen. The code reads these: spread them, don't copy. */
+export const DEFAULT_CACHE_OPTIONS: Readonly<CacheDefaults> = Object.freeze({
+	prefix: DEFAULT_CACHE_PREFIX,
+	ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
+	forceRefresh: false,
+	hitHeaders: DEFAULT_HIT_HEADERS as Record<string, string>,
+	shouldCache: defaultShouldCache,
+});
 
 /** Fire a user callback without ever letting it break the response path. */
 function safeNotify(fn: ((e: CacheEvent) => void) | undefined, e: CacheEvent): void {
@@ -148,17 +176,19 @@ export async function prepareCachedStream(
 	makeStream: () => TextStream,
 	opts: CacheOptions = {},
 ): Promise<{ hit: Response } | { miss: CachedStream }> {
-	const prefix = opts.prefix ?? DEFAULT_CACHE_PREFIX;
-	const ttlSeconds = opts.ttlSeconds ?? DEFAULT_CACHE_TTL_SECONDS;
+	const prefix = opts.prefix ?? DEFAULT_CACHE_OPTIONS.prefix;
+	const ttlSeconds = opts.ttlSeconds ?? DEFAULT_CACHE_OPTIONS.ttlSeconds;
+	const forceRefresh = opts.forceRefresh ?? DEFAULT_CACHE_OPTIONS.forceRefresh;
+	const shouldCache = opts.shouldCache ?? DEFAULT_CACHE_OPTIONS.shouldCache;
 	const key = await aiCacheKey(parts, prefix);
-	if (kv && !opts.forceRefresh) {
+	if (kv && !forceRefresh) {
 		try {
 			const hit = await kv.get(key);
 			if (hit) {
 				safeNotify(opts.onCacheHit, { key, bytes: hit.length });
 				return {
 					hit: new Response(hit, {
-						headers: { ...DEFAULT_HIT_HEADERS, ...opts.hitHeaders },
+						headers: { ...DEFAULT_CACHE_OPTIONS.hitHeaders, ...opts.hitHeaders },
 					}),
 				};
 			}
@@ -177,7 +207,13 @@ export async function prepareCachedStream(
 				waitUntil(
 					stream.finalMessage().then(
 						async () => {
-							if (acc.text.trim()) {
+							let keep = false;
+							try {
+								keep = Boolean(shouldCache(acc.text));
+							} catch {
+								/* a throwing filter means: don't cache */
+							}
+							if (keep) {
 								try {
 									await kv.put(key, acc.text, { expirationTtl: ttlSeconds });
 									safeNotify(opts.onCacheWrite, { key, bytes: acc.text.length });

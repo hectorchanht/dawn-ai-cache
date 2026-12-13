@@ -24,6 +24,16 @@ export interface StreamPostOptions {
 	fetchInit?: RequestInit;
 }
 
+/** Defaulted StreamPostOptions keys (signal and fetchInit default to none). */
+export type StreamPostDefaults = Required<Pick<StreamPostOptions, "throttleMs" | "method" | "headers">>;
+
+/** Every StreamPostOptions default, frozen. The code reads these: spread them, don't copy. */
+export const DEFAULT_STREAM_POST_OPTIONS: Readonly<StreamPostDefaults> = Object.freeze({
+	throttleMs: 80,
+	method: "POST",
+	headers: Object.freeze({ "Content-Type": "application/json" }) as Record<string, string>,
+});
+
 /**
  * POST JSON and stream the plain-text response body.
  *
@@ -36,16 +46,16 @@ export async function streamPost(
 	onText: (fullText: string) => void,
 	opts: StreamPostOptions = {},
 ): Promise<void> {
-	const throttleMs = opts.throttleMs ?? 80;
+	const throttleMs = opts.throttleMs ?? DEFAULT_STREAM_POST_OPTIONS.throttleMs;
 	const mergedHeaders: Record<string, string> = {
-		"Content-Type": "application/json",
+		...DEFAULT_STREAM_POST_OPTIONS.headers,
 		...opts.headers,
 		...(opts.fetchInit?.headers as Record<string, string> | undefined),
 	};
 	const { headers: _ignored, ...restInit } = opts.fetchInit ?? {};
 	const res = await fetch(url, {
 		...restInit,
-		method: opts.method ?? restInit.method ?? "POST",
+		method: opts.method ?? restInit.method ?? DEFAULT_STREAM_POST_OPTIONS.method,
 		headers: mergedHeaders,
 		body: JSON.stringify(body),
 		signal: opts.signal ?? restInit.signal,

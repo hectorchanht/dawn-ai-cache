@@ -290,3 +290,62 @@ describe("prepareCachedStream — CacheOptions extras", () => {
 		expect(await r.hit.text()).toBe("cached");
 	});
 });
+
+describe("prepareCachedStream — config surface (conv-458)", () => {
+	async function runMiss(kv: ReturnType<typeof memKv>, chunks: string[], opts = {}) {
+		const r = await prepareCachedStream(kv, PARTS, () => fakeStream(chunks), opts);
+		if (!("miss" in r)) throw new Error("expected miss");
+		r.miss.stream.on("text", () => {});
+		await r.miss.stream.finalMessage();
+		const pending: Promise<unknown>[] = [];
+		r.miss.armPersistence((p) => pending.push(p));
+		await Promise.all(pending);
+		return r.miss.cacheKey;
+	}
+
+	it("DEFAULT_CACHE_OPTIONS / DEFAULT_HIT_HEADERS are frozen and hold today's defaults", async () => {
+		const { DEFAULT_CACHE_OPTIONS, DEFAULT_HIT_HEADERS, DEFAULT_CACHE_TTL_SECONDS } = await import(
+			"../src/cache.js"
+		);
+		expect(Object.isFrozen(DEFAULT_CACHE_OPTIONS)).toBe(true);
+		expect(Object.isFrozen(DEFAULT_HIT_HEADERS)).toBe(true);
+		expect(DEFAULT_CACHE_OPTIONS).toMatchObject({
+			prefix: DEFAULT_CACHE_PREFIX,
+			ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
+			forceRefresh: false,
+		});
+		expect(DEFAULT_CACHE_OPTIONS.hitHeaders).toBe(DEFAULT_HIT_HEADERS);
+		expect(DEFAULT_HIT_HEADERS).toEqual({
+			"Content-Type": "text/plain; charset=utf-8",
+			"Cache-Control": "public, max-age=86400",
+			"X-Cache": "HIT",
+		});
+		expect(DEFAULT_CACHE_OPTIONS.shouldCache("  ")).toBe(false);
+		expect(DEFAULT_CACHE_OPTIONS.shouldCache("x")).toBe(true);
+	});
+
+	it("shouldCache false skips the write; true writes", async () => {
+		const kvNo = memKv();
+		const kNo = await runMiss(kvNo, ["I cannot help"], { shouldCache: (t: string) => !t.startsWith("I cannot") });
+		expect(kvNo.store.has(kNo)).toBe(false);
+		const kvYes = memKv();
+		const kYes = await runMiss(kvYes, ["{\"ok\":1}"], { shouldCache: (t: string) => t.startsWith("{") });
+		expect(kvYes.store.get(kYes)).toBe("{\"ok\":1}");
+	});
+
+	it("a throwing shouldCache skips the write and never throws", async () => {
+		const kv = memKv();
+		const k = await runMiss(kv, ["hello"], {
+			shouldCache: () => {
+				throw new Error("bad filter");
+			},
+		});
+		expect(kv.store.has(k)).toBe(false);
+	});
+
+	it("shouldCache may accept blank text when the app wants it", async () => {
+		const kv = memKv();
+		const k = await runMiss(kv, ["  "], { shouldCache: () => true });
+		expect(kv.store.get(k)).toBe("  ");
+	});
+});

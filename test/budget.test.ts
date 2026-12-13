@@ -194,3 +194,50 @@ describe("period-aware errors", () => {
 		expect(dayErr.message).toContain("今日");
 	});
 });
+
+describe("config surface (conv-458)", () => {
+	const full = () => memKv({ [budgetPeriodKey()]: "999999999" });
+	const tiny = { usdPerMonth: 0.00001 };
+
+	it("DEFAULT_BUDGET_OPTIONS is frozen and holds today's defaults", async () => {
+		const { DEFAULT_BUDGET_OPTIONS } = await import("../src/budget.js");
+		expect(Object.isFrozen(DEFAULT_BUDGET_OPTIONS)).toBe(true);
+		expect(Object.isFrozen(DEFAULT_BUDGET_OPTIONS.rates)).toBe(true);
+		expect(DEFAULT_BUDGET_OPTIONS).toMatchObject({
+			usdPerMonth: 2,
+			usdPer1kNeurons: 0.011,
+			rates: {},
+			period: "month",
+			keyPrefix: "ai-budget:",
+		});
+		expect(DEFAULT_BUDGET_OPTIONS.usdPerMonth).toBe(DEFAULT_BUDGET_USD_PER_MONTH);
+		expect(DEFAULT_BUDGET_OPTIONS.usdPer1kNeurons).toBe(DEFAULT_USD_PER_1K_NEURONS);
+	});
+
+	it("default message is unchanged zh-Hant copy behind the marker", async () => {
+		const err = await checkBudget(memKv({ [budgetPeriodKey()]: "1234567" }), tiny).catch((e) => e);
+		expect(err.message).toBe(
+			"AI_BUDGET_EXCEEDED:本月 AI 用量已達上限($0.00001,已用約 1,234,567 neurons),請稍後再試,或切換其它 provider",
+		);
+	});
+
+	it("custom message replaces the copy but the marker always stays", async () => {
+		const err = await checkBudget(full(), {
+			...tiny,
+			message: (i) => `AI budget reached (${i.period}, $${i.usdCap}, ${i.usedNeurons})`,
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(BudgetExceededError);
+		expect(err.message).toBe("AI_BUDGET_EXCEEDED:AI budget reached (month, $0.00001, 999999999)");
+	});
+
+	it("a throwing custom message falls back to the default copy, marker kept", async () => {
+		const err = await checkBudget(full(), {
+			...tiny,
+			message: () => {
+				throw new Error("boom");
+			},
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(BudgetExceededError);
+		expect(err.message.startsWith("AI_BUDGET_EXCEEDED:本月")).toBe(true);
+	});
+});

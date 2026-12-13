@@ -42,7 +42,52 @@ export interface BudgetOptions {
 	period?: BudgetPeriod;
 	/** KV key prefix for the period counter. @default "ai-budget:" */
 	keyPrefix?: string;
+	/**
+	 * Budget-exceeded copy shown to users (e.g. in your app's locale). The error
+	 * message is always `AI_BUDGET_EXCEEDED:` + this text: the library adds the
+	 * marker, so a custom message cannot drop it.
+	 * @default defaultBudgetMessage (zh-Hant: "本月 AI 用量已達上限…")
+	 */
+	message?: (info: BudgetMessageInfo) => string;
 }
+
+/** What a custom budget-exceeded `message` receives. */
+export interface BudgetMessageInfo {
+	/** Accounting period that ran out. */
+	period: BudgetPeriod;
+	/** Cap in USD for the period. */
+	usdCap: number;
+	/** Period-to-date reference neurons at the time of refusal. */
+	usedNeurons: number;
+}
+
+/** Stable error marker: downstream classifiers key on it (→ HTTP 429). */
+export const BUDGET_EXCEEDED_MARKER = "AI_BUDGET_EXCEEDED:";
+
+const PERIOD_WORD: Record<BudgetPeriod, string> = {
+	month: "本月",
+	week: "本週",
+	day: "今日",
+};
+
+/** Default zh-Hant budget-exceeded copy (without the marker). */
+export function defaultBudgetMessage(info: BudgetMessageInfo): string {
+	return (
+		`${PERIOD_WORD[info.period]} AI 用量已達上限($${info.usdCap},` +
+		`已用約 ${Math.round(info.usedNeurons).toLocaleString("en-US")} neurons),` +
+		`請稍後再試,或切換其它 provider`
+	);
+}
+
+/** Every BudgetOptions default, frozen. The code reads these: spread them, don't copy. */
+export const DEFAULT_BUDGET_OPTIONS: Readonly<Required<BudgetOptions>> = Object.freeze({
+	usdPerMonth: DEFAULT_BUDGET_USD_PER_MONTH,
+	usdPer1kNeurons: DEFAULT_USD_PER_1K_NEURONS,
+	rates: Object.freeze({}) as Record<string, number>,
+	period: DEFAULT_BUDGET_PERIOD,
+	keyPrefix: "ai-budget:",
+	message: defaultBudgetMessage,
+});
 
 /** Minimal KV interface subset (a Cloudflare KV binding satisfies this). */
 export interface BudgetKV {
@@ -55,11 +100,12 @@ export type UsageInput = number | { neurons: number; model?: string };
 
 function opts(o: BudgetOptions = {}): Required<BudgetOptions> {
 	return {
-		usdPerMonth: o.usdPerMonth ?? DEFAULT_BUDGET_USD_PER_MONTH,
-		usdPer1kNeurons: o.usdPer1kNeurons ?? DEFAULT_USD_PER_1K_NEURONS,
-		rates: o.rates ?? {},
-		period: o.period ?? DEFAULT_BUDGET_PERIOD,
-		keyPrefix: o.keyPrefix ?? "ai-budget:",
+		usdPerMonth: o.usdPerMonth ?? DEFAULT_BUDGET_OPTIONS.usdPerMonth,
+		usdPer1kNeurons: o.usdPer1kNeurons ?? DEFAULT_BUDGET_OPTIONS.usdPer1kNeurons,
+		rates: o.rates ?? DEFAULT_BUDGET_OPTIONS.rates,
+		period: o.period ?? DEFAULT_BUDGET_OPTIONS.period,
+		keyPrefix: o.keyPrefix ?? DEFAULT_BUDGET_OPTIONS.keyPrefix,
+		message: o.message ?? DEFAULT_BUDGET_OPTIONS.message,
 	};
 }
 
@@ -131,24 +177,20 @@ export function budgetMonthKey(o: BudgetOptions = {}, d: Date = new Date()): str
 	return budgetPeriodKey({ ...o, period: "month" }, d);
 }
 
-const PERIOD_WORD: Record<BudgetPeriod, string> = {
-	month: "本月",
-	week: "本週",
-	day: "今日",
-};
-
 /** Thrown when the budget is exhausted. Do NOT change the message marker. */
 export class BudgetExceededError extends Error {
 	readonly usedNeurons: number;
 	readonly period: BudgetPeriod;
 	constructor(usedNeurons: number, o: BudgetOptions = {}) {
 		const c = opts(o);
-		const word = PERIOD_WORD[c.period];
-		super(
-			`AI_BUDGET_EXCEEDED:${word} AI 用量已達上限($${c.usdPerMonth},` +
-				`已用約 ${Math.round(usedNeurons).toLocaleString("en-US")} neurons),` +
-				`請稍後再試,或切換其它 provider`,
-		);
+		const info: BudgetMessageInfo = { period: c.period, usdCap: c.usdPerMonth, usedNeurons };
+		let text: string;
+		try {
+			text = String(c.message(info));
+		} catch {
+			text = defaultBudgetMessage(info); // a broken custom message must not lose the 429
+		}
+		super(BUDGET_EXCEEDED_MARKER + text);
 		this.name = "BudgetExceededError";
 		this.usedNeurons = usedNeurons;
 		this.period = c.period;

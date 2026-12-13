@@ -70,15 +70,7 @@ const out = await runWorkersAi(...); // your call
 await recordUsage(env.AI_BUDGET_KV, out.usage.neurons);
 ```
 
-Defaults: **$2/month** cap, $0.011/1K neurons, `ai-budget:` key prefix — everything configurable via `BudgetOptions`:
-
-| option | default | notes |
-|---|---|---|
-| `usdPerMonth` | `2` | hard cap in USD for the period |
-| `usdPer1kNeurons` | `0.011` | base price; fallback when a model has no `rates` entry |
-| `rates` | `{}` | per-model price table: `{ "m2m100-1.2b": 0.022 }` (case-insensitive) |
-| `period` | `"month"` | `"month"` (UTC calendar), `"week"` (Monday UTC start), or `"day"` (UTC date) |
-| `keyPrefix` | `"ai-budget:"` | KV key namespace |
+Defaults: **$2/month** cap, $0.011/1K neurons, `ai-budget:` key prefix, zh-Hant refusal copy — everything configurable via `BudgetOptions` (see [Options → BudgetOptions](#budgetoptions)).
 
 Mixed-model apps: pass `recordUsage(kv, { neurons, model }, opts)` — each call is normalized to reference neurons at the base rate, so **one cap covers all models** (a 2×-priced model burns the cap 2× faster). Plain `recordUsage(kv, neurons)` still works. `rateForModel(opts, model)` and `usdForNeurons(neurons, opts, model)` are exported for your own cost math; `budgetPeriodKey(opts, date)` gives the current period's KV key (month keys are unchanged from v0.4.x, so existing counters keep working).
 
@@ -88,14 +80,76 @@ Conservative accounting: every neuron counts (including any free tier), so set t
 
 WebCrypto SHA-256 hex — the primitive behind cache keys and input hashes.
 
+## Options
+
+Every setting is an option; zero-config defaults are unchanged. Each default is exported as a frozen object that the library itself reads, so read or spread it instead of copying literals:
+
+```ts
+import { DEFAULT_BUDGET_OPTIONS, checkBudget } from "@dawn-studio/ai-cache";
+
+await checkBudget(env.AI_BUDGET_KV, {
+	...DEFAULT_BUDGET_OPTIONS,
+	usdPerMonth: 5,
+	message: ({ period, usdCap }) => `AI budget for this ${period} ($${usdCap}) is used up. Try again later.`,
+});
+```
+
+### CacheOptions
+
+`prepareCachedStream(kv, parts, makeStream, opts)` — defaults in `DEFAULT_CACHE_OPTIONS`.
+
+| option | default | why |
+|---|---|---|
+| `prefix` | `"aicache:2:"` (`DEFAULT_CACHE_PREFIX`) | key namespace; bump it to invalidate every old entry at once |
+| `ttlSeconds` | `7776000` (90 days, `DEFAULT_CACHE_TTL_SECONDS`) | cached generations are deterministic, so a long TTL is safe |
+| `forceRefresh` | `false` | `true` when the user deliberately re-runs: skip the read, overwrite the entry |
+| `hitHeaders` | `DEFAULT_HIT_HEADERS`: `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=86400`, `X-Cache: HIT` | merged over the defaults: add CORS, change max-age per route |
+| `shouldCache` | `defaultShouldCache`: non-blank text | write filter on the complete text; return `false` to skip refusals, too-short or invalid output. A throwing filter skips the write. Failed streams are never cached regardless |
+| `onCacheHit` / `onCacheMiss` / `onCacheWrite` | none | observability hooks; a throwing hook never breaks the response |
+
+### BudgetOptions
+
+`checkBudget` / `recordUsage` / `budgetPeriodKey` — defaults in `DEFAULT_BUDGET_OPTIONS`.
+
+| option | default | why |
+|---|---|---|
+| `usdPerMonth` | `2` (`DEFAULT_BUDGET_USD_PER_MONTH`) | hard cap in USD for the period (name kept for back-compat; applies to any `period`) |
+| `usdPer1kNeurons` | `0.011` (`DEFAULT_USD_PER_1K_NEURONS`) | Workers AI base price; fallback when a model has no `rates` entry |
+| `rates` | `{}` | per-model price table, e.g. `{ "m2m100-1.2b": 0.022 }` (case-insensitive) — one cap covers mixed models |
+| `period` | `"month"` (`DEFAULT_BUDGET_PERIOD`) | `"month"` (UTC calendar), `"week"` (Monday UTC start) or `"day"` (UTC date) |
+| `keyPrefix` | `"ai-budget:"` | KV key namespace for the period counter |
+| `message` | `defaultBudgetMessage` (zh-Hant: `本月 AI 用量已達上限…`) | refusal copy in your app's language; receives `{ period, usdCap, usedNeurons }`. The library always prefixes `AI_BUDGET_EXCEEDED:` (`BUDGET_EXCEEDED_MARKER`), so classifiers keep mapping it to 429; a throwing `message` falls back to the default copy |
+
+### StreamResponseOptions
+
+`streamToResponse(stream, opts)` and `streamToPrimedResponse(stream, opts)` — defaults in `DEFAULT_STREAM_RESPONSE_OPTIONS`.
+
+| option | default | why |
+|---|---|---|
+| `headers` | `STREAM_HEADERS`: `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store`, `X-Accel-Buffering: no` | merged over the defaults; `no-store` + no proxy buffering keep the stream progressive |
+| `status` | `200` | HTTP status of the streaming response |
+| `firstChunkTimeoutMs` | `20000` | primed only: how long to wait for the first token before rejecting, so a stuck provider becomes a proper error. The older positional form `streamToPrimedResponse(stream, timeoutMs, opts)` still works and wins over this |
+
+### StreamPostOptions
+
+`streamPost(url, body, onText, opts)` (client side) — defaults in `DEFAULT_STREAM_POST_OPTIONS`.
+
+| option | default | why |
+|---|---|---|
+| `throttleMs` | `80` | minimum ms between `onText` calls, so long responses don't O(n²) a markdown re-parse |
+| `method` | `"POST"` | HTTP method |
+| `headers` | `Content-Type: application/json` | extra request headers merged over the default; `fetchInit.headers` wins over these |
+| `signal` | none | `AbortSignal` to cancel the request |
+| `fetchInit` | none | any other `fetch` init (e.g. `credentials`) |
+
 ## API
 
 | Export | Description |
 |---|---|
-| `prepareCachedStream(kv, parts, makeStream, opts?)` | HIT → `Response`; MISS → tee'd stream + `armPersistence`. Never throws on KV faults. `opts`: `prefix`, `ttlSeconds`, `forceRefresh`, `hitHeaders` (merge over the defaults: `Content-Type`, `Cache-Control`, `X-Cache: HIT`), `onCacheHit` / `onCacheMiss` / `onCacheWrite` (never throw into the caller). |
-| `streamToPrimedResponse(stream, timeoutMs?, opts?)` | Waits for the first chunk (or failure) before returning the `Response`; replays the primed chunk so the body is complete. Provider failures surface as rejections — the caller returns a proper JSON error instead of a truncated stream. `opts`: `headers`, `status`. |
+| `prepareCachedStream(kv, parts, makeStream, opts?)` | HIT → `Response`; MISS → tee'd stream + `armPersistence`. Never throws on KV faults. `opts`: [CacheOptions](#cacheoptions). |
+| `streamToPrimedResponse(stream, opts?)` (or `(stream, timeoutMs, opts?)`) | Waits for the first chunk (or failure) before returning the `Response`; replays the primed chunk so the body is complete. Provider failures surface as rejections — the caller returns a proper JSON error instead of a truncated stream. `opts`: [StreamResponseOptions](#streamresponseoptions). |
 | `streamToResponse(stream, opts?)` | Immediate streaming `Response` (no priming). `opts`: `headers`, `status`. |
-| `streamPost(url, body, onText, opts?)` | **Client-side.** POST JSON and stream the text back; `onText` gets the *cumulative* full text, throttled (default 80ms) so long responses don't O(n²) your markdown re-parse. Final call always delivers the complete text. Throws the server's `{ error }` on non-OK. `opts`: `throttleMs`, `signal`, `method`, `headers`, `fetchInit` (`fetchInit.headers` wins over `headers`). |
+| `streamPost(url, body, onText, opts?)` | **Client-side.** POST JSON and stream the text back; `onText` gets the *cumulative* full text, throttled (default 80ms) so long responses don't O(n²) your markdown re-parse. Final call always delivers the complete text. Throws the server's `{ error }` on non-OK. `opts`: [StreamPostOptions](#streampostoptions). |
 | `aiCacheKey(parts, prefix?)` | Stable cache key. |
 | `teeTextStream(inner)` | Fan-out wrapper; inner gets exactly one text listener. |
 | `checkBudget(kv, opts?, now?)` | Pre-call guard; throws `BudgetExceededError` at cap. |
@@ -106,6 +160,9 @@ WebCrypto SHA-256 hex — the primitive behind cache keys and input hashes.
 | `usdForNeurons(neurons, opts?, model?)` | USD cost of a neuron count. |
 | `BudgetExceededError` | Carries `usedNeurons` + `period`; message keeps the `AI_BUDGET_EXCEEDED:` marker. |
 | `sha256hex(text)` | SHA-256 hex via WebCrypto. |
+| `DEFAULT_CACHE_OPTIONS`, `DEFAULT_BUDGET_OPTIONS`, `DEFAULT_STREAM_RESPONSE_OPTIONS`, `DEFAULT_STREAM_POST_OPTIONS` | Frozen option defaults (see [Options](#options)). |
+| `DEFAULT_HIT_HEADERS`, `STREAM_HEADERS` | Frozen default header sets for HIT and streaming responses. |
+| `defaultShouldCache`, `defaultBudgetMessage`, `BUDGET_EXCEEDED_MARKER` | The default write filter, default refusal copy and the stable error marker. |
 
 ## License
 

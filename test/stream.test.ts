@@ -110,3 +110,44 @@ describe("streamToResponse / streamToPrimedResponse — options", () => {
 		expect(await res.text()).toBe("x");
 	});
 });
+
+describe("streamToPrimedResponse — config surface (conv-458)", () => {
+	it("DEFAULT_STREAM_RESPONSE_OPTIONS / STREAM_HEADERS are frozen and hold today's defaults", async () => {
+		const { DEFAULT_STREAM_RESPONSE_OPTIONS, STREAM_HEADERS } = await import("../src/stream.js");
+		expect(Object.isFrozen(DEFAULT_STREAM_RESPONSE_OPTIONS)).toBe(true);
+		expect(Object.isFrozen(STREAM_HEADERS)).toBe(true);
+		expect(DEFAULT_STREAM_RESPONSE_OPTIONS).toEqual({
+			headers: STREAM_HEADERS,
+			status: 200,
+			firstChunkTimeoutMs: 20_000,
+		});
+		expect(STREAM_HEADERS).toEqual({
+			"Content-Type": "text/plain; charset=utf-8",
+			"Cache-Control": "no-store",
+			"X-Accel-Buffering": "no",
+		});
+	});
+
+	it("firstChunkTimeoutMs in the options object sets the first-chunk wait", async () => {
+		const d = deferredStream();
+		await expect(streamToPrimedResponse(d.stream, { firstChunkTimeoutMs: 30 })).rejects.toThrow(/timed out/);
+	});
+
+	it("(stream, opts) form also applies headers and status", async () => {
+		const d = deferredStream();
+		const p = streamToPrimedResponse(d.stream, { headers: { "X-A": "1" }, status: 202 });
+		d.emit("y");
+		const res = await p;
+		d.done();
+		expect(res.status).toBe(202);
+		expect(res.headers.get("X-A")).toBe("1");
+		expect(await res.text()).toBe("y");
+	});
+
+	it("a positional timeoutMs wins over opts.firstChunkTimeoutMs", async () => {
+		const d = deferredStream();
+		await expect(
+			streamToPrimedResponse(d.stream, 30, { firstChunkTimeoutMs: 60_000 }),
+		).rejects.toThrow(/timed out/);
+	});
+});
