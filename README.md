@@ -1,20 +1,22 @@
 # @dawn-studio/ai-cache
 
-KV-cached AI streaming + period spend budget guard for Dawn Studio apps. Zero dependencies, edge-safe (WebCrypto only). Extracted from Numerology's battle-tested AI layer.
+**[繁體中文](README.md) | [English](README.en.md)**
 
-**Design principle:** zero-config defaults that just work, and *every* setting exposed — nothing is hardcoded that a reasonable app would want to change.
+為 Dawn Studio app 而設：以 KV 快取的 AI streaming，加上按週期計算的支出預算 guard。零 dependency，edge-safe（只用 WebCrypto）。抽取自 Numerology 久經實戰的 AI 層。
 
-## Install
+**設計原則：** 預設值無須設定即可使用，而且*每一項*設定均對外開放；凡是合理的 app 可能想改的，都沒有寫死。
+
+## 安裝
 
 ```bash
 npm i @dawn-studio/ai-cache
 ```
 
-## What's inside
+## 內容
 
-### 1. Response cache (`cache.ts`)
+### 1. 回應快取（`cache.ts`）
 
-Deterministic AI generations (same input + same config → same response) are cached in KV, so repeated questions cost **zero**. Only complete, successful responses are ever written.
+確定性的 AI 生成（相同輸入 + 相同設定 → 相同回應）會快取於 KV，重複的問題成本為**零**。只有完整而成功的回應才會寫入。
 
 ```ts
 import { prepareCachedStream, streamToPrimedResponse } from "@dawn-studio/ai-cache";
@@ -39,15 +41,15 @@ result.miss.armPersistence((p) => ctx.waitUntil(p));   // writes on success only
 return response; // `X-Cache: MISS`
 ```
 
-Rules baked in:
-- Cache key = `sha256` of the stable-serialized parts — bump the key prefix to invalidate everything at once.
-- The stream is tee'd: however many listeners attach, the inner stream gets exactly one (every chunk accumulated exactly once).
-- KV read failure → miss; write failure → swallowed; empty/failed generations → never cached. The cache never breaks a response.
-- Don't use this for chat / conversational calls (hit rate ≈ 0).
+內建規則：
+- Cache key = 將各部分穩定序列化後的 `sha256`；更改 key prefix 即可一次過令全部快取失效。
+- Stream 經 tee 分流：無論接上多少 listener，內層 stream 只有一個（每個 chunk 只累積一次）。
+- KV 讀取失敗 → 當作 miss；寫入失敗 → 忽略；空白或失敗的生成 → 永不快取。快取絕不會令回應出錯。
+- 請勿用於 chat／對話式呼叫（命中率約等於 0）。
 
-### Deliberate re-run
+### 刻意重新執行
 
-When the user explicitly hits regenerate / retry, they want a *different* result — not the cached one. Pass `forceRefresh: true` to skip the KV read; the fresh generation flows through the normal miss path and **overwrites** the cached entry:
+用戶明確按下重新生成／重試時，想要的是*不同*的結果，而不是快取中的那一個。傳入 `forceRefresh: true` 即略過 KV 讀取；新的生成經正常的 miss 路徑，並**覆寫**快取項目：
 
 ```ts
 const result = await prepareCachedStream(
@@ -58,9 +60,9 @@ const result = await prepareCachedStream(
 );
 ```
 
-### 2. Budget guard (`budget.ts`)
+### 2. 預算 guard（`budget.ts`）
 
-Workers AI has no native spending cap — this enforces one at the application layer. Every call checks the period-to-date (UTC) neuron total in KV before running, and refuses with `BudgetExceededError` at the cap. The error message carries the stable `AI_BUDGET_EXCEEDED:` marker (downstream classifiers map it → HTTP 429).
+Workers AI 沒有原生的支出上限，此 guard 在應用層強制執行。每次呼叫前，先在 KV 查核本週期至今（UTC）的 neuron 總數；到達上限即以 `BudgetExceededError` 拒絕。錯誤訊息帶有穩定的 `AI_BUDGET_EXCEEDED:` 標記（下游 classifier 將其對應至 HTTP 429）。
 
 ```ts
 import { checkBudget, recordUsage } from "@dawn-studio/ai-cache";
@@ -70,19 +72,19 @@ const out = await runWorkersAi(...); // your call
 await recordUsage(env.AI_BUDGET_KV, out.usage.neurons);
 ```
 
-Defaults: **$2/month** cap, $0.011/1K neurons, `ai-budget:` key prefix, zh-Hant refusal copy — everything configurable via `BudgetOptions` (see [Options → BudgetOptions](#budgetoptions)).
+預設：上限 **$2/月**、$0.011/1K neurons、key prefix `ai-budget:`、繁體中文拒絕文案。全部可經 `BudgetOptions` 設定（見 [Options → BudgetOptions](#budgetoptions)）。
 
-Mixed-model apps: pass `recordUsage(kv, { neurons, model }, opts)` — each call is normalized to reference neurons at the base rate, so **one cap covers all models** (a 2×-priced model burns the cap 2× faster). Plain `recordUsage(kv, neurons)` still works. `rateForModel(opts, model)` and `usdForNeurons(neurons, opts, model)` are exported for your own cost math; `budgetPeriodKey(opts, date)` gives the current period's KV key (month keys are unchanged from v0.4.x, so existing counters keep working).
+混合使用多個 model 的 app：傳入 `recordUsage(kv, { neurons, model }, opts)`，每次呼叫均按基本價格換算為參考 neuron，因此**一個上限涵蓋所有 model**（價格為 2 倍的 model，消耗上限亦快 2 倍）。原有的 `recordUsage(kv, neurons)` 仍然可用。`rateForModel(opts, model)` 及 `usdForNeurons(neurons, opts, model)` 均已 export，供自行計算成本；`budgetPeriodKey(opts, date)` 給出當前週期的 KV key（月份 key 與 v0.4.x 相同，現有計數器可繼續使用）。
 
-Conservative accounting: every neuron counts (including any free tier), so set the cap under the free allowance and the bill stays $0. KV is eventually consistent, so concurrent requests can slightly overshoot — acceptable for a spend guard.
+保守計算：每個 neuron 都計入（包括免費額度），因此將上限設於免費額度之下，帳單即保持 $0。KV 屬 eventually consistent，同時發生的 request 可能輕微超出上限；作為支出 guard，可以接受。
 
-### 3. `sha256hex` (`hash.ts`)
+### 3. `sha256hex`（`hash.ts`）
 
-WebCrypto SHA-256 hex — the primitive behind cache keys and input hashes.
+WebCrypto SHA-256 hex，即 cache key 及 input hash 背後的基本函數。
 
 ## Options
 
-Every setting is an option; zero-config defaults are unchanged. Each default is exported as a frozen object that the library itself reads, so read or spread it instead of copying literals:
+每項設定都是 option；無須設定的預設值維持不變。每組預設值均以 frozen object 形式 export，library 本身亦讀取同一 object，因此請直接讀取或 spread，不要抄寫數值：
 
 ```ts
 import { DEFAULT_BUDGET_OPTIONS, checkBudget } from "@dawn-studio/ai-cache";
@@ -96,74 +98,74 @@ await checkBudget(env.AI_BUDGET_KV, {
 
 ### CacheOptions
 
-`prepareCachedStream(kv, parts, makeStream, opts)` — defaults in `DEFAULT_CACHE_OPTIONS`.
+`prepareCachedStream(kv, parts, makeStream, opts)` — 預設值在 `DEFAULT_CACHE_OPTIONS`。
 
-| option | default | why |
+| option | 預設 | 原因 |
 |---|---|---|
-| `prefix` | `"aicache:2:"` (`DEFAULT_CACHE_PREFIX`) | key namespace; bump it to invalidate every old entry at once |
-| `ttlSeconds` | `7776000` (90 days, `DEFAULT_CACHE_TTL_SECONDS`) | cached generations are deterministic, so a long TTL is safe |
-| `forceRefresh` | `false` | `true` when the user deliberately re-runs: skip the read, overwrite the entry |
-| `hitHeaders` | `DEFAULT_HIT_HEADERS`: `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=86400`, `X-Cache: HIT` | merged over the defaults: add CORS, change max-age per route |
-| `shouldCache` | `defaultShouldCache`: non-blank text | write filter on the complete text; return `false` to skip refusals, too-short or invalid output. A throwing filter skips the write. Failed streams are never cached regardless |
-| `onCacheHit` / `onCacheMiss` / `onCacheWrite` | none | observability hooks; a throwing hook never breaks the response |
+| `prefix` | `"aicache:2:"`（`DEFAULT_CACHE_PREFIX`） | key namespace；更改即可一次過令所有舊項目失效 |
+| `ttlSeconds` | `7776000`（90 日，`DEFAULT_CACHE_TTL_SECONDS`） | 快取的生成結果是確定性的，因此長 TTL 亦安全 |
+| `forceRefresh` | `false` | 用戶刻意重新執行時設為 `true`：略過讀取，覆寫項目 |
+| `hitHeaders` | `DEFAULT_HIT_HEADERS`：`Content-Type: text/plain; charset=utf-8`、`Cache-Control: public, max-age=86400`、`X-Cache: HIT` | 合併並覆蓋預設值：可加入 CORS，或按 route 更改 max-age |
+| `shouldCache` | `defaultShouldCache`：非空白文字 | 對完整文字的寫入過濾；回傳 `false` 即略過拒答、過短或無效的輸出。過濾函數拋出錯誤時略過寫入。失敗的 stream 無論如何都不會快取 |
+| `onCacheHit` / `onCacheMiss` / `onCacheWrite` | 無 | 觀測用 hook；hook 拋出錯誤絕不會令回應出錯 |
 
 ### BudgetOptions
 
-`checkBudget` / `recordUsage` / `budgetPeriodKey` — defaults in `DEFAULT_BUDGET_OPTIONS`.
+`checkBudget` / `recordUsage` / `budgetPeriodKey` — 預設值在 `DEFAULT_BUDGET_OPTIONS`。
 
-| option | default | why |
+| option | 預設 | 原因 |
 |---|---|---|
-| `usdPerMonth` | `2` (`DEFAULT_BUDGET_USD_PER_MONTH`) | hard cap in USD for the period (name kept for back-compat; applies to any `period`) |
-| `usdPer1kNeurons` | `0.011` (`DEFAULT_USD_PER_1K_NEURONS`) | Workers AI base price; fallback when a model has no `rates` entry |
-| `rates` | `{}` | per-model price table, e.g. `{ "m2m100-1.2b": 0.022 }` (case-insensitive) — one cap covers mixed models |
-| `period` | `"month"` (`DEFAULT_BUDGET_PERIOD`) | `"month"` (UTC calendar), `"week"` (Monday UTC start) or `"day"` (UTC date) |
-| `keyPrefix` | `"ai-budget:"` | KV key namespace for the period counter |
-| `message` | `defaultBudgetMessage` (zh-Hant: `本月 AI 用量已達上限…`) | refusal copy in your app's language; receives `{ period, usdCap, usedNeurons }`. The library always prefixes `AI_BUDGET_EXCEEDED:` (`BUDGET_EXCEEDED_MARKER`), so classifiers keep mapping it to 429; a throwing `message` falls back to the default copy |
+| `usdPerMonth` | `2`（`DEFAULT_BUDGET_USD_PER_MONTH`） | 該週期的美元硬上限（名稱為向後相容而保留；適用於任何 `period`） |
+| `usdPer1kNeurons` | `0.011`（`DEFAULT_USD_PER_1K_NEURONS`） | Workers AI 基本價格；model 在 `rates` 沒有項目時使用 |
+| `rates` | `{}` | 各 model 價目表，例如 `{ "m2m100-1.2b": 0.022 }`（不分大小寫）；一個上限涵蓋混合使用的 model |
+| `period` | `"month"`（`DEFAULT_BUDGET_PERIOD`） | `"month"`（UTC 曆月）、`"week"`（UTC 星期一開始）或 `"day"`（UTC 日期） |
+| `keyPrefix` | `"ai-budget:"` | 週期計數器的 KV key namespace |
+| `message` | `defaultBudgetMessage`（繁體中文：`本月 AI 用量已達上限…`） | 以 app 所用語言寫的拒絕文案；接收 `{ period, usdCap, usedNeurons }`。Library 必定加上 `AI_BUDGET_EXCEEDED:`（`BUDGET_EXCEEDED_MARKER`）前綴，classifier 因此可繼續將其對應至 429；`message` 拋出錯誤時回退至預設文案 |
 
 ### StreamResponseOptions
 
-`streamToResponse(stream, opts)` and `streamToPrimedResponse(stream, opts)` — defaults in `DEFAULT_STREAM_RESPONSE_OPTIONS`.
+`streamToResponse(stream, opts)` 及 `streamToPrimedResponse(stream, opts)` — 預設值在 `DEFAULT_STREAM_RESPONSE_OPTIONS`。
 
-| option | default | why |
+| option | 預設 | 原因 |
 |---|---|---|
-| `headers` | `STREAM_HEADERS`: `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store`, `X-Accel-Buffering: no` | merged over the defaults; `no-store` + no proxy buffering keep the stream progressive |
-| `status` | `200` | HTTP status of the streaming response |
-| `firstChunkTimeoutMs` | `20000` | primed only: how long to wait for the first token before rejecting, so a stuck provider becomes a proper error. The older positional form `streamToPrimedResponse(stream, timeoutMs, opts)` still works and wins over this |
+| `headers` | `STREAM_HEADERS`：`Content-Type: text/plain; charset=utf-8`、`Cache-Control: no-store`、`X-Accel-Buffering: no` | 合併並覆蓋預設值；`no-store` 加上不經 proxy buffering，令 stream 逐步送達 |
+| `status` | `200` | streaming 回應的 HTTP status |
+| `firstChunkTimeoutMs` | `20000` | 只適用於 primed：等待第一個 token 的時限，逾時即 reject，令卡住的 provider 變成正式錯誤。較舊的位置參數形式 `streamToPrimedResponse(stream, timeoutMs, opts)` 仍可使用，並優先於此項 |
 
 ### StreamPostOptions
 
-`streamPost(url, body, onText, opts)` (client side) — defaults in `DEFAULT_STREAM_POST_OPTIONS`.
+`streamPost(url, body, onText, opts)`（client 端）— 預設值在 `DEFAULT_STREAM_POST_OPTIONS`。
 
-| option | default | why |
+| option | 預設 | 原因 |
 |---|---|---|
-| `throttleMs` | `80` | minimum ms between `onText` calls, so long responses don't O(n²) a markdown re-parse |
+| `throttleMs` | `80` | 兩次 `onText` 呼叫之間的最少毫秒數，避免長回應令 markdown 重新解析變成 O(n²) |
 | `method` | `"POST"` | HTTP method |
-| `headers` | `Content-Type: application/json` | extra request headers merged over the default; `fetchInit.headers` wins over these |
-| `signal` | none | `AbortSignal` to cancel the request |
-| `fetchInit` | none | any other `fetch` init (e.g. `credentials`) |
+| `headers` | `Content-Type: application/json` | 額外的 request header，合併並覆蓋預設值；`fetchInit.headers` 優先於此項 |
+| `signal` | 無 | 用以取消 request 的 `AbortSignal` |
+| `fetchInit` | 無 | 其他任何 `fetch` init（例如 `credentials`） |
 
 ## API
 
-| Export | Description |
+| Export | 說明 |
 |---|---|
-| `prepareCachedStream(kv, parts, makeStream, opts?)` | HIT → `Response`; MISS → tee'd stream + `armPersistence`. Never throws on KV faults. `opts`: [CacheOptions](#cacheoptions). |
-| `streamToPrimedResponse(stream, opts?)` (or `(stream, timeoutMs, opts?)`) | Waits for the first chunk (or failure) before returning the `Response`; replays the primed chunk so the body is complete. Provider failures surface as rejections — the caller returns a proper JSON error instead of a truncated stream. `opts`: [StreamResponseOptions](#streamresponseoptions). |
-| `streamToResponse(stream, opts?)` | Immediate streaming `Response` (no priming). `opts`: `headers`, `status`. |
-| `streamPost(url, body, onText, opts?)` | **Client-side.** POST JSON and stream the text back; `onText` gets the *cumulative* full text, throttled (default 80ms) so long responses don't O(n²) your markdown re-parse. Final call always delivers the complete text. Throws the server's `{ error }` on non-OK. `opts`: [StreamPostOptions](#streampostoptions). |
-| `aiCacheKey(parts, prefix?)` | Stable cache key. |
-| `teeTextStream(inner)` | Fan-out wrapper; inner gets exactly one text listener. |
-| `checkBudget(kv, opts?, now?)` | Pre-call guard; throws `BudgetExceededError` at cap. |
-| `recordUsage(kv, neurons \| { neurons, model }, opts?, now?)` | Post-call accounting; returns new total. With `model` + `opts.rates`, usage is normalized to reference neurons. |
-| `budgetPeriodKey(opts?, now?)` | `"<prefix>YYYY-MM"` (month) / `"<prefix>week:YYYY-MM-DD"` (Monday UTC) / `"<prefix>day:YYYY-MM-DD"` on UTC boundaries. |
-| `budgetMonthKey(opts?, now?)` | Kept for back-compat; identical to `budgetPeriodKey` with `period: "month"`. |
-| `rateForModel(opts?, model?)` | USD per 1K neurons for a model (rates table → base fallback). |
-| `usdForNeurons(neurons, opts?, model?)` | USD cost of a neuron count. |
-| `BudgetExceededError` | Carries `usedNeurons` + `period`; message keeps the `AI_BUDGET_EXCEEDED:` marker. |
-| `sha256hex(text)` | SHA-256 hex via WebCrypto. |
-| `DEFAULT_CACHE_OPTIONS`, `DEFAULT_BUDGET_OPTIONS`, `DEFAULT_STREAM_RESPONSE_OPTIONS`, `DEFAULT_STREAM_POST_OPTIONS` | Frozen option defaults (see [Options](#options)). |
-| `DEFAULT_HIT_HEADERS`, `STREAM_HEADERS` | Frozen default header sets for HIT and streaming responses. |
-| `defaultShouldCache`, `defaultBudgetMessage`, `BUDGET_EXCEEDED_MARKER` | The default write filter, default refusal copy and the stable error marker. |
+| `prepareCachedStream(kv, parts, makeStream, opts?)` | HIT → `Response`；MISS → 經 tee 的 stream + `armPersistence`。KV 出錯時絕不拋出。`opts`：[CacheOptions](#cacheoptions)。 |
+| `streamToPrimedResponse(stream, opts?)`（或 `(stream, timeoutMs, opts?)`） | 等到第一個 chunk（或失敗）才回傳 `Response`；已讀取的 chunk 會重播，body 因此完整。Provider 失敗以 rejection 形式出現，呼叫方可回傳正式的 JSON 錯誤，而不是中途截斷的 stream。`opts`：[StreamResponseOptions](#streamresponseoptions)。 |
+| `streamToResponse(stream, opts?)` | 立即回傳 streaming `Response`（不等第一個 chunk）。`opts`：`headers`、`status`。 |
+| `streamPost(url, body, onText, opts?)` | **Client 端。** POST JSON 並以 stream 取回文字；`onText` 收到*累積*的全文，並有節流（預設 80ms），避免長回應令 markdown 重新解析變成 O(n²)。最後一次呼叫必定送達完整文字。非 OK 時拋出伺服器的 `{ error }`。`opts`：[StreamPostOptions](#streampostoptions)。 |
+| `aiCacheKey(parts, prefix?)` | 穩定的 cache key。 |
+| `teeTextStream(inner)` | Fan-out wrapper；內層只有一個 text listener。 |
+| `checkBudget(kv, opts?, now?)` | 呼叫前的 guard；到達上限時拋出 `BudgetExceededError`。 |
+| `recordUsage(kv, neurons \| { neurons, model }, opts?, now?)` | 呼叫後記帳；回傳新的總數。有 `model` + `opts.rates` 時，用量換算為參考 neuron。 |
+| `budgetPeriodKey(opts?, now?)` | 按 UTC 界線給出 `"<prefix>YYYY-MM"`（月）／`"<prefix>week:YYYY-MM-DD"`（UTC 星期一）／`"<prefix>day:YYYY-MM-DD"`。 |
+| `budgetMonthKey(opts?, now?)` | 為向後相容而保留；與 `period: "month"` 的 `budgetPeriodKey` 相同。 |
+| `rateForModel(opts?, model?)` | 某 model 每 1K neurons 的美元價格（先查 rates 表，再回退至基本價格）。 |
+| `usdForNeurons(neurons, opts?, model?)` | 某 neuron 數量的美元成本。 |
+| `BudgetExceededError` | 帶有 `usedNeurons` + `period`；訊息保留 `AI_BUDGET_EXCEEDED:` 標記。 |
+| `sha256hex(text)` | 以 WebCrypto 計算的 SHA-256 hex。 |
+| `DEFAULT_CACHE_OPTIONS`、`DEFAULT_BUDGET_OPTIONS`、`DEFAULT_STREAM_RESPONSE_OPTIONS`、`DEFAULT_STREAM_POST_OPTIONS` | Frozen 的 option 預設值（見 [Options](#options)）。 |
+| `DEFAULT_HIT_HEADERS`、`STREAM_HEADERS` | HIT 回應及 streaming 回應的 frozen 預設 header。 |
+| `defaultShouldCache`、`defaultBudgetMessage`、`BUDGET_EXCEEDED_MARKER` | 預設的寫入過濾、預設拒絕文案，以及穩定的錯誤標記。 |
 
-## License
+## 授權
 
 Apache-2.0
