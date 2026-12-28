@@ -82,6 +82,24 @@ await recordUsage(env.AI_BUDGET_KV, out.usage.neurons);
 
 WebCrypto SHA-256 hex，即 cache key 及 input hash 背後的基本函數。
 
+### 4. 即時 model 清單（`models.ts`）
+
+App 不自帶 model 名單：抄下來的名單會過時，令用戶揀到已失效的 model。應向 provider 查詢；失敗時顯示 provider 的原文（conv-697）。
+
+```ts
+import { listModels, ModelListError } from "@dawn-studio/ai-cache";
+
+try {
+	return Response.json({ models: await listModels("groq", { apiKey }) }); // [{ id, name, free?, reasoning? }]
+} catch (e) {
+	const { message, needsKey } = e as ModelListError; // "Invalid API Key (HTTP 401)" — the key is cut out
+	console.warn(`[models] groq: ${message}`);
+	return Response.json({ models: [], error: message, needsKey }, { status: 424 });
+}
+```
+
+已支援 `workers-ai`（Cloudflare 的 catalog，免 token）、`openai`、`anthropic`、`gemini`、`groq`、`openrouter`、`xai`、`glm`、`pollinations`；其他 OpenAI-compatible endpoint 經 `baseUrl` 查詢。它不會以內建名單頂替：是否 fallback 由 app 決定，並須在 error 旁註明。
+
 ## Options
 
 每項設定都是 option；無須設定的預設值維持不變。每組預設值均以 frozen object 形式 export，library 本身亦讀取同一 object，因此請直接讀取或 spread，不要抄寫數值：
@@ -143,6 +161,19 @@ await checkBudget(env.AI_BUDGET_KV, {
 | `headers` | `Content-Type: application/json` | 額外的 request header，合併並覆蓋預設值；`fetchInit.headers` 優先於此項 |
 | `signal` | 無 | 用以取消 request 的 `AbortSignal` |
 | `fetchInit` | 無 | 其他任何 `fetch` init（例如 `credentials`） |
+
+### ListModelsOptions
+
+`listModels(provider, opts)`，預設值見 `DEFAULT_LIST_MODELS_OPTIONS`。
+
+| option | 預設 | 原因 |
+|---|---|---|
+| `apiKey` | 無 | 只經 header 送往該 provider |
+| `baseUrl` | provider 官方網址（`MODEL_LIST_URLS`） | 改用其他 OpenAI-compatible endpoint |
+| `headers` | 無 | 額外 header，例如私人 endpoint 的 access token |
+| `timeoutMs` | `8000` | 等候清單的時限 |
+| `chatOnly` | `true` | 略去 embedding、語音、圖像及 moderation model |
+| `fetch` | `globalThis.fetch` | 供測試注入 |
 
 ## API
 

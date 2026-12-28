@@ -50,3 +50,12 @@ export {
 export type { StreamResponseOptions } from "./stream.js";
 export { streamPost, DEFAULT_STREAM_POST_OPTIONS } from "./client.js";
 export type { StreamPostDefaults, StreamPostOptions } from "./client.js";
+export {
+	listModels,
+	ModelListError,
+	providerErrorText,
+	redactKey,
+	DEFAULT_LIST_MODELS_OPTIONS,
+	MODEL_LIST_URLS,
+} from "./models.js";
+export type { ListModelsDefaults, ListModelsOptions, ModelProvider, ProviderModel } from "./models.js";

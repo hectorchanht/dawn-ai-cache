@@ -82,6 +82,24 @@ Conservative accounting: every neuron counts (including any free tier), so set t
 
 WebCrypto SHA-256 hex — the primitive behind cache keys and input hashes.
 
+### 4. Live model list (`models.ts`)
+
+An app never ships its own list of model names: a copied list goes stale and offers models that fail. Ask the provider, and when that fails show its own words (conv-697).
+
+```ts
+import { listModels, ModelListError } from "@dawn-studio/ai-cache";
+
+try {
+	return Response.json({ models: await listModels("groq", { apiKey }) }); // [{ id, name, free?, reasoning? }]
+} catch (e) {
+	const { message, needsKey } = e as ModelListError; // "Invalid API Key (HTTP 401)" — the key is cut out
+	console.warn(`[models] groq: ${message}`);
+	return Response.json({ models: [], error: message, needsKey }, { status: 424 });
+}
+```
+
+Knows `workers-ai` (Cloudflare's catalog, no token), `openai`, `anthropic`, `gemini`, `groq`, `openrouter`, `xai`, `glm`, `pollinations`; any other OpenAI-compatible endpoint through `baseUrl`. It never returns a built-in list: a fallback is the app's choice, and must be shown as one, next to the error.
+
 ## Options
 
 Every setting is an option; zero-config defaults are unchanged. Each default is exported as a frozen object that the library itself reads, so read or spread it instead of copying literals:
@@ -143,6 +161,19 @@ await checkBudget(env.AI_BUDGET_KV, {
 | `headers` | `Content-Type: application/json` | extra request headers merged over the default; `fetchInit.headers` wins over these |
 | `signal` | none | `AbortSignal` to cancel the request |
 | `fetchInit` | none | any other `fetch` init (e.g. `credentials`) |
+
+### ListModelsOptions
+
+`listModels(provider, opts)` — defaults in `DEFAULT_LIST_MODELS_OPTIONS`.
+
+| option | default | why |
+|---|---|---|
+| `apiKey` | none | sent only to that provider, in a header |
+| `baseUrl` | the provider's own (`MODEL_LIST_URLS`) | another OpenAI-compatible endpoint |
+| `headers` | none | extra headers, e.g. an access token of a private endpoint |
+| `timeoutMs` | `8000` | how long to wait for the list |
+| `chatOnly` | `true` | leave out embedding, speech, image and moderation models |
+| `fetch` | `globalThis.fetch` | injected in tests |
 
 ## API
 

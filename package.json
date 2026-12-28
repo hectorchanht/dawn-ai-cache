@@ -1,6 +1,6 @@
 {
   "dependencies": {},
-  "description": "KV-cached AI streaming + period budget guard for Dawn Studio apps. Zero deps, edge-safe (WebCrypto only).",
+  "description": "KV-cached AI streaming, period budget guard and live provider model lists for Dawn Studio apps. Zero deps, edge-safe (WebCrypto only).",
   "devDependencies": {
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
@@ -37,11 +37,12 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
     "test": "vitest run",
     "check:config-surface": "npx -y -p github:hectorchanht/dawn-test-kit#543b7b8 dawn-config-surface .",
     "prepublishOnly": "npm run build && npm test && npm run check:config-surface"
   },
   "type": "module",
   "types": "./dist/index.d.ts",
-  "version": "0.6.0"
+  "version": "0.7.0"
 }
